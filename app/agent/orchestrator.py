@@ -223,6 +223,11 @@ class CallSession:
             except anthropic.APIStatusError as e:
                 yield {"type": "error", "message": f"Claude API status {e.status_code}: {e.message}"}
                 return
+            except Exception as e:  # e.g. no credentials configured at all; never drop the call silently
+                log.exception("agent turn failed")
+                yield {"type": "error", "message": f"Claude is not available ({type(e).__name__}: {str(e)[:140]}). "
+                                                   "Set ANTHROPIC_API_KEY in .env (see README) and restart."}
+                return
 
             self.messages.append({"role": "assistant", "content": final.content})
             text = "".join(b.text for b in final.content if getattr(b, "type", "") == "text")
