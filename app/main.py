@@ -1,6 +1,7 @@
 """FastAPI app: call console, WebSocket call channel, engine APIs and a mock distributor OMS."""
 import logging
 import os
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
@@ -95,7 +96,8 @@ async def call(ws: WebSocket, rid: str):
     # Browsers don't apply CORS to WebSockets: without this check any website open in the same
     # browser could drive calls against this server and spend the operator's API credits.
     origin = ws.headers.get("origin")
-    if origin is not None and origin not in ALLOWED_ORIGINS:
+    same_origin = origin is not None and urlparse(origin).netloc == ws.headers.get("host")
+    if origin is not None and not same_origin and origin not in ALLOWED_ORIGINS:
         await ws.close(code=1008)
         return
     await ws.accept()
