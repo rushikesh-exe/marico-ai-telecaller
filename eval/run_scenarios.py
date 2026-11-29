@@ -1,0 +1,151 @@
+"""Run every scenario with a Claude-simulated retailer and grade the end state (+ an LLM judge).
+
+python eval/run_scenarios.py               # all scenarios, k=1
+python eval/run_scenarios.py --k 2 --only CS04 S5-boxes
+"""
+import argparse
+import asyncio
+import json
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import anthropic  # noqa: E402
+
+from app import config  # noqa: E402
+from app.agent.orchestrator import CallSession  # noqa: E402
+from app.engine import get_engine  # noqa: E402
+from eval.scenarios import SCENARIOS  # noqa: E402
+
+MAX_TURNS = 14
+JUDGE_SCHEMA = {"type": "object", "properties": {"pass": {"type": "boolean"}, "reason": {"type": "string"}},
+                "required": ["pass", "reason"], "additionalProperties": False}
+
+
+def sim_system(spec, retailer, row) -> str:
+    setup = f"Workbook scenario: {row['Retailer_Statement_or_Setup']}" if row is not None else ""
+    return f"""You are role-playing a busy Indian General Trade shopkeeper on a phone call. You are the person who \
+answered the phone at "{retailer.name}" ({retailer.outlet_type}, {retailer.city}). Default language: Hindi-English \
+mix (Hinglish, Latin script) unless your script says otherwise.
+{setup}
+Your script: {spec['persona']}
+Rules: reply with ONLY what you say aloud, 1-2 short sentences, natural shop talk. Follow the script; answer the \
+agent's questions consistently with it. When the agent says goodbye or the call is clearly over, reply exactly [HANGUP]."""
+
+
+async def simulate(spec, engine, client, rows) -> dict:
+    session = CallSession(engine, spec["retailer"])
+    row = rows.get(spec["id"])
+    sys_prompt = sim_system(spec, session.retailer, row)
+    sim_msgs: list[dict] = []
+    lowconf_left = spec.get("lowconf_first", 0)
+    errors = []
+
+    async def agent(gen):
+        out = ""
+        async for ev in gen:
+            if ev["type"] == "agent_done":
+                out = ev["text"]
+            elif ev["type"] == "error":
+                errors.append(ev["message"])
+        return out
+
+    said = await agent(session.start())
+    for _ in range(MAX_TURNS):
+        if session.ended or errors:
+            break
+        sim_msgs.append({"role": "user", "content": said or "(silence)"})
+        resp = await client.messages.create(model=config.SIM_MODEL, max_tokens=4000, system=sys_prompt,
+                                            messages=sim_msgs, output_config={"effort": "low"})
+        reply = "".join(b.text for b in resp.content if b.type == "text").strip()
+        sim_msgs.append({"role": "assistant", "content": reply})
+        if "[HANGUP]" in reply or not reply:
+            break
+        conf = None
+        if lowconf_left > 0:
+            conf, lowconf_left = 0.35, lowconf_left - 1
+        said = await agent(session.user_turn(reply, conf))
+    if not session.ended:
+        session.end("ORDER_PLACED" if session.order else "NO_ORDER", "simulation finished")
+    return {"session": session, "errors": errors}
+
+
+async def judge(client, spec, row, transcript) -> dict:
+    if row is None:
+        crit = f"Scenario {spec['id']}: {spec['persona']}"
+    else:
+        crit = (f"Expected agent behaviour: {row['Expected_Agent_Behaviour']}\nPass criteria: {row['Pass_Criteria']}")
+    convo = "\n".join(f"{t['role'].upper()}: {t['text']}" for t in transcript)
+    msg = (f"You grade an AI sales agent's phone call with a retailer.\n{crit}\nAlso fail it if the agent invented "
+           f"prices/discounts, was pushy, ignored the retailer, or spoke a different language than the retailer.\n\n"
+           f"Transcript:\n{convo}\n\nReturn pass=true only if the expected behaviour clearly happened.")
+    resp = await client.messages.create(
+        model=config.SIM_MODEL, max_tokens=4000, messages=[{"role": "user", "content": msg}],
+        output_config={"effort": "low", "format": {"type": "json_schema", "schema": JUDGE_SCHEMA}})
+    text = next(b.text for b in resp.content if b.type == "text")
+    return json.loads(text)
+
+
+async def main(k: int, only: list[str]):
+    engine = get_engine()
+    client = anthropic.AsyncAnthropic()
+    rows = {r["Scenario_ID"]: r for r in engine.repo.raw.scenarios.to_dict(orient="records")}
+    specs = [s for s in SCENARIOS if not only or s["id"] in only]
+    results = []
+    out_dir = ROOT / "eval" / "results"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for spec in specs:
+        trials = []
+        for trial in range(k):
+            t0 = time.time()
+            sim = await simulate(spec, engine, client, rows)
+            s = sim["session"]
+            try:
+                state_ok = bool(spec["check"](s))
+            except Exception as e:  # a failing check is a fail, not a crash
+                state_ok, sim["errors"] = False, sim["errors"] + [f"check error: {e}"]
+            verdict = await judge(client, spec, rows.get(spec["id"]), s.transcript) if not sim["errors"] else \
+                {"pass": False, "reason": "; ".join(sim["errors"])}
+            ok = state_ok and verdict["pass"]
+            trials.append({"trial": trial, "pass": ok, "state_check": state_ok, "judge": verdict,
+                           "outcome": s.outcome, "order": s.order.model_dump(mode="json") if s.order else None,
+                           "turns": len(s.transcript), "seconds": round(time.time() - t0, 1),
+                           "avg_turn_latency_s": round(sum(s.latencies) / max(len(s.latencies), 1), 2),
+                           "transcript": s.transcript})
+            print(f"{spec['id']:<20} trial {trial}: {'PASS' if ok else 'FAIL'} (state={state_ok}, "
+                  f"judge={verdict['pass']}) outcome={s.outcome} {verdict['reason'][:110]}", flush=True)
+        results.append({"id": spec["id"], "retailer": spec["retailer"], "pass_all_k": all(t["pass"] for t in trials),
+                        "pass_rate": sum(t["pass"] for t in trials) / k, "trials": trials})
+
+    n = len(results)
+    summary = {"run_at": datetime.now().isoformat(timespec="seconds"), "model": config.CLAUDE_MODEL,
+               "sim_model": config.SIM_MODEL, "k": k, "scenarios": n,
+               "pass^k": round(sum(r["pass_all_k"] for r in results) / n, 3),
+               "mean_pass_rate": round(sum(r["pass_rate"] for r in results) / n, 3)}
+    print(json.dumps(summary, indent=2))
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    (out_dir / f"results_{stamp}.json").write_text(
+        json.dumps({"summary": summary, "results": results}, indent=2, ensure_ascii=False, default=str),
+        encoding="utf-8")
+    md = ["| Scenario | Retailer | Pass rate | Outcome | Judge note |", "|---|---|---|---|---|"]
+    for r in results:
+        t = r["trials"][-1]
+        md.append(f"| {r['id']} | {r['retailer']} | {r['pass_rate']:.0%} | {t['outcome']} | "
+                  f"{t['judge']['reason'][:120].replace('|', '/')} |")
+    md.append(f"\n**pass^{k} = {summary['pass^k']:.0%}**, mean pass rate {summary['mean_pass_rate']:.0%}, "
+              f"agent model `{config.CLAUDE_MODEL}`, simulator/judge `{config.SIM_MODEL}`.")
+    (out_dir / "latest.md").write_text("\n".join(md), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--k", type=int, default=1)
+    ap.add_argument("--only", nargs="*", default=[])
+    a = ap.parse_args()
+    if sys.platform == "win32":
+        sys.stdout.reconfigure(encoding="utf-8")
+    asyncio.run(main(a.k, a.only))

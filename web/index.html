@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Marico Saathi Console</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="logo">S</span><div><b>Marico Saathi</b><small>AI General Trade telecalling agent</small></div></div>
+  <div class="meta" id="meta">loading…</div>
+</header>
+
+<main class="layout">
+  <!-- Call queue -->
+  <section class="panel queue">
+    <div class="panel-head"><h2>Today's call queue</h2><span class="hint">ranked by P(due) × value × stock-out urgency</span></div>
+    <input id="queueFilter" class="input" placeholder="Filter by name, city, language, ID…">
+    <div id="queueList" class="queue-list"></div>
+  </section>
+
+  <!-- Call -->
+  <section class="panel call">
+    <div id="retailerCard" class="retailer-card empty">Select a retailer from the queue</div>
+    <div class="controls">
+      <button id="startBtn" class="btn primary" disabled>📞 Start call</button>
+      <button id="endBtn" class="btn danger" disabled>End call</button>
+      <button id="micBtn" class="btn" disabled title="Hold a conversation hands-free">🎙️ Hands-free: off</button>
+      <label class="chk"><input type="checkbox" id="ttsChk" checked> Speak replies</label>
+      <select id="sttLang" class="input small" title="Speech-recognition language">
+        <option value="auto">STT: auto</option>
+        <option value="hi-IN">hi-IN</option><option value="en-IN">en-IN</option>
+        <option value="ta-IN">ta-IN</option><option value="te-IN">te-IN</option><option value="gu-IN">gu-IN</option>
+        <option value="mr-IN">mr-IN</option><option value="kn-IN">kn-IN</option><option value="ml-IN">ml-IN</option>
+        <option value="bn-IN">bn-IN</option>
+      </select>
+    </div>
+    <div id="status" class="status">Idle</div>
+    <div id="transcript" class="transcript"></div>
+    <form id="typeForm" class="type-form">
+      <input id="typeInput" class="input" placeholder="Type what the retailer says (fallback to voice)…" autocomplete="off" disabled>
+      <label class="chk" title="Simulate an uncertain speech-recognition result"><input type="checkbox" id="lowConf"> low ASR confidence</label>
+      <button class="btn" id="sendBtn" disabled>Send</button>
+    </form>
+  </section>
+
+  <!-- Insight -->
+  <section class="panel side">
+    <div class="tabs">
+      <button class="tab active" data-tab="order">Live order</button>
+      <button class="tab" data-tab="why">Why these recs</button>
+      <button class="tab" data-tab="actions">Agent actions</button>
+      <button class="tab" data-tab="json">Order JSON</button>
+    </div>
+    <div class="tab-body" id="tab-order">
+      <div id="cart" class="cart"><p class="muted">No lines yet.</p></div>
+      <div id="flags" class="flags"></div>
+    </div>
+    <div class="tab-body hidden" id="tab-why"><div id="why" class="muted">Select a retailer.</div></div>
+    <div class="tab-body hidden" id="tab-actions"><ol id="actions" class="actions"></ol></div>
+    <div class="tab-body hidden" id="tab-json"><pre id="orderJson" class="json">No confirmed order yet.</pre></div>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>
