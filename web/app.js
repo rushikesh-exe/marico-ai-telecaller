@@ -43,6 +43,7 @@ async function selectRetailer(id) {
     <div class="muted">Brands: ${esc(r.preferred_brands.join(", "))} · CRM: ${esc(r.cross_sell_opportunity)}${r.do_not_call ? ' · <b style="color:var(--bad)">DO NOT CALL</b>' : ""}</div>`;
   $("startBtn").disabled = r.do_not_call;
   renderWhy(d, plan);
+  if (!r.do_not_call) fetch(`/api/prewarm/${id}`, { method: "POST" }).then(() => loadMeta()).catch(() => {});
 }
 
 function renderWhy(d, plan) {
@@ -177,10 +178,21 @@ function onEvent(ev) {
       if (state.agentBubble) state.agentBubble.querySelector(".tag").textContent = `Saathi · ${ev.lang} · first token ${ev.first_token_s ?? "-"}s · turn ${ev.turn_s}s`;
       else if (ev.text) addMsg("agent", ev.text, "Saathi");
       flushSentences(true, state.locale);
-      state.agentBubble = null; state.busy = false;
+      state.agentBubble = null; state.busy = false; state.fillerSaid = false;
+      loadMeta();
       if (!state.speaking) maybeListen();
       break;
-    case "tool": addAction(ev); break;
+    case "tool":
+      addAction(ev);
+      // Mask the tool round-trip like a human rep would ("ji…") instead of dead air.
+      if (!state.agentBubble && !state.fillerSaid) {
+        state.fillerSaid = true;
+        const fillers = state.locale.startsWith("en") ? ["Sure.", "Okay, one moment.", "Right."]
+          : state.locale.startsWith("hi") ? ["जी।", "जी, देखती हूँ।", "ठीक है।"] : [];
+        if (fillers.length) speak(fillers[Math.floor(Math.random() * fillers.length)], state.locale);
+        setStatus("Saathi checking…", "speaking");
+      }
+      break;
     case "state": renderState(ev.state); break;
     case "call_ended":
       renderState(ev.state); addMsg("system", `Call ended · outcome ${ev.outcome}`);

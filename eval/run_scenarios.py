@@ -107,7 +107,7 @@ async def judge(client, spec, row, transcript) -> dict:
     return json.loads(text)
 
 
-async def main(k: int, only: list[str]):
+async def main(k: int, only: list[str], concurrency: int = 4):
     engine = get_engine()
     client = get_client()
     rows = {r["Scenario_ID"]: r for r in engine.repo.raw.scenarios.to_dict(orient="records")}
@@ -119,13 +119,20 @@ async def main(k: int, only: list[str]):
         print(f"Refusing to start: estimate ${est:.2f} exceeds remaining budget ${ledger.remaining:.2f}. "
               f"Use --only to run fewer scenarios or raise SPEND_CAP_USD.")
         return
-    results = []
     out_dir = ROOT / "eval" / "results"
     out_dir.mkdir(parents=True, exist_ok=True)
     stop = False
-    for spec in specs:
-        if stop:
-            break
+    sem = asyncio.Semaphore(concurrency)
+
+    async def run_spec(spec):
+        nonlocal stop
+        async with sem:
+            if stop:
+                return None
+            return await _run_spec(spec)
+
+    async def _run_spec(spec):
+        nonlocal stop
         trials = []
         for trial in range(k):
             t0 = time.time()
@@ -154,11 +161,12 @@ async def main(k: int, only: list[str]):
                            "transcript": s.transcript})
             print(f"{spec['id']:<20} trial {trial}: {'PASS' if ok else 'FAIL'} (state={state_ok}, "
                   f"judge={verdict['pass']}) outcome={s.outcome} {verdict['reason'][:110]}", flush=True)
-        if trials:
-            results.append({"id": spec["id"], "retailer": spec["retailer"],
-                            "pass_all_k": all(t["pass"] for t in trials),
-                            "pass_rate": sum(t["pass"] for t in trials) / len(trials), "trials": trials})
+        if not trials:
+            return None
+        return {"id": spec["id"], "retailer": spec["retailer"], "pass_all_k": all(t["pass"] for t in trials),
+                "pass_rate": sum(t["pass"] for t in trials) / len(trials), "trials": trials}
 
+    results = [r for r in await asyncio.gather(*(run_spec(s) for s in specs)) if r]
     n = len(results)
     if not n:
         print("No scenarios completed.")
@@ -187,7 +195,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--k", type=int, default=1)
     ap.add_argument("--only", nargs="*", default=[])
+    ap.add_argument("--concurrency", type=int, default=4)
     a = ap.parse_args()
     if sys.platform == "win32":
         sys.stdout.reconfigure(encoding="utf-8")
-    asyncio.run(main(a.k, a.only))
+    asyncio.run(main(a.k, a.only, a.concurrency))

@@ -91,11 +91,31 @@ class CallSession:
                 "locale": locale_for(self.current_language), "languages_used": self.languages_used}
 
     # ----- turns -----
-    async def start(self) -> AsyncIterator[dict]:
+    def _opening(self) -> dict:
         ctx = call_context(self.engine, self.retailer.retailer_id, self.recs)
-        self.messages.append({"role": "user", "content": [
+        return {"role": "user", "content": [
             {"type": "text", "text": ctx},
-            {"type": "text", "text": "[The call has connected and the retailer has picked up. Start the call.]"}]})
+            {"type": "text", "text": "[The call has connected and the retailer has picked up. Start the call.]"}]}
+
+    async def prewarm(self) -> dict:
+        """max_tokens=0 request: writes the prompt cache for this call's exact opening prefix so the
+        greeting has warm-cache latency. Zero output tokens; one small cache write (~$0.001 on Haiku)."""
+        ledger.check("prewarm")
+        p = {**self._params(), "messages": [self._opening()], "max_tokens": 0}
+        try:
+            if self.use_fallbacks:
+                resp = await client().beta.messages.create(**p, betas=[config.FALLBACK_BETA],
+                                                           extra_body={"fallbacks": "default"})
+            else:
+                resp = await client().messages.create(**p)
+        except anthropic.APIError as e:
+            return {"ok": False, "error": str(e)[:200]}
+        ledger.record(config.CLAUDE_MODEL, resp.usage, "prewarm")
+        return {"ok": True, "cache_write": resp.usage.cache_creation_input_tokens,
+                "cache_read": resp.usage.cache_read_input_tokens}
+
+    async def start(self) -> AsyncIterator[dict]:
+        self.messages.append(self._opening())
         async for ev in self._run():
             yield ev
 
@@ -124,6 +144,9 @@ class CallSession:
                  output_config={"effort": config.CLAUDE_EFFORT})
         if _auto_cache:
             p["cache_control"] = {"type": "ephemeral"}
+        thinking = config.thinking_param(config.CLAUDE_MODEL)
+        if thinking:
+            p["thinking"] = thinking
         return p
 
     def _stream(self):

@@ -10,7 +10,7 @@ from app import config
 from app.agent.orchestrator import CallSession
 from app.engine import get_engine
 from app.integration.schemas import OrderRecord
-from app.spend import ledger
+from app.spend import BudgetExceeded, ledger
 
 logging.basicConfig(level=logging.INFO)
 app = FastAPI(title="Marico Saathi: AI Telecalling Agent")
@@ -51,6 +51,19 @@ def retailer(rid: str):
     return {"retailer": r.to_dict(), "plan": e.scheduler.plan(rid).to_dict(),
             "recommendations": e.recommender.recommend(rid),
             "history": hist.drop(columns=["Transaction_ID"], errors="ignore").to_dict(orient="records")}
+
+
+@app.post("/api/prewarm/{rid}")
+async def prewarm(rid: str):
+    e = get_engine()
+    try:
+        if e.repo.retailer(rid).do_not_call:
+            return {"ok": False, "error": "do-not-call"}
+        return await CallSession(e, rid).prewarm()
+    except KeyError:
+        raise HTTPException(404, "unknown retailer")
+    except BudgetExceeded as ex:
+        return {"ok": False, "error": str(ex)}
 
 
 @app.get("/api/data-quality")

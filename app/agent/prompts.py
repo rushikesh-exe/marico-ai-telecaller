@@ -71,6 +71,9 @@ today. Never ignore a complaint.
 insight (competitor promotions etc.), end_call(NO_ORDER). Never fabricate an order.
 - Tool order in a turn: make all tool calls first, then speak. Your final text after the tools is what the retailer \
 hears. After end_call, say only a brief goodbye.
+- Use real tool calls, never write a tool call as text. If no tool can express what the retailer asked for, say so \
+instead of guessing. Do not include internal or system XML tags in your response.
+- Don't repeat the same suggestion twice. If the retailer says they need nothing else, move to the read-back.
 """
 
 

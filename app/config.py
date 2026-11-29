@@ -25,6 +25,20 @@ AWS_REGION = os.getenv("AWS_REGION", "us-east-1")
 # via CLAUDE_MODEL if first-token latency is too high for live voice.
 CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "claude-opus-5-5")
 CLAUDE_EFFORT = os.getenv("CLAUDE_EFFORT", "low")
+# "off" turns thinking off for voice latency where the model allows it (Haiku 5.5: disabled;
+# Sonnet 5.5: between_tools). Opus 5.5 always thinks; effort is its only control.
+CLAUDE_THINKING = os.getenv("CLAUDE_THINKING", "adaptive").strip().lower()
+
+
+def thinking_param(model: str) -> dict | None:
+    if CLAUDE_THINKING != "off":
+        return None
+    m = model.lower()
+    if "haiku-5-5" in m:
+        return {"type": "disabled"}
+    if "sonnet-5-5" in m:
+        return {"type": "between_tools"}
+    return None
 CLAUDE_MAX_TOKENS = int(os.getenv("CLAUDE_MAX_TOKENS", "8000"))
 # Server-side refusal fallback (beta). Not available on Bedrock. Set CLAUDE_FALLBACKS=0 to disable.
 CLAUDE_FALLBACKS = os.getenv("CLAUDE_FALLBACKS", "1") == "1" and CLAUDE_PROVIDER == "anthropic"
