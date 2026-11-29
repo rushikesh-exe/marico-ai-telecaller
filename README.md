@@ -6,8 +6,8 @@ A working prototype of an AI sales representative that calls a General Trade ret
 
 ## Quick start (Windows)
 ```powershell
-git clone <this repo>; cd marico-ai-telecaller
-copy .env.example .env      # set ANTHROPIC_API_KEY=... (or leave it unset and run `ant auth login`)
+git clone https://github.com/rushikesh-exe/marico-ai-telecaller.git; cd marico-ai-telecaller
+copy .env.example .env      # set ANTHROPIC_API_KEY=... (or delete that line and run `ant auth login`)
 .\run.ps1                   # creates the venv, installs deps, serves http://127.0.0.1:8000
 ```
 Open **http://127.0.0.1:8000 in Microsoft Edge** (best Hindi/English neural voices) or Chrome. Pick a retailer from the call queue → **Start call** → turn on **Hands-free** and talk, or type in the box.
@@ -15,7 +15,7 @@ Open **http://127.0.0.1:8000 in Microsoft Edge** (best Hindi/English neural voic
 Other entry points:
 ```powershell
 .\.venv\Scripts\python.exe -m app.cli --retailer R003      # text-mode call in the terminal (/lowconf <text> simulates bad ASR)
-.\.venv\Scripts\python.exe -m pytest -q                    # 30 deterministic tests (units, NB model, guards)
+.\.venv\Scripts\python.exe -m pytest -q                    # 38 deterministic tests (units, NB model, guards, spend cap, language)
 .\.venv\Scripts\python.exe eval\run_scenarios.py           # 19 workbook + 6 surprise scenarios, Claude-simulated retailer + judge
 .\.venv\Scripts\python.exe scripts\simulate_impact.py      # simulated A/B → docs/business_impact_simulation.md
 .\.venv\Scripts\python.exe scripts\load_test_engine.py 2000 # no-cost load test of the decision layer (≈36 calls/s/process)
@@ -80,9 +80,9 @@ data/raw/            companion workbook (synthetic)
 | Variable | Default | Notes |
 |---|---|---|
 | `CLAUDE_PROVIDER` | `anthropic` | `anthropic` (API key / `ant auth login`) or `bedrock` (Amazon Bedrock: `AWS_REGION` + Bedrock API key or IAM keys) |
-| `CLAUDE_MODEL` | `claude-opus-5-5` | The prototype runs on `claude-haiku-5-5` (fastest, about $0.004 per call); `claude-sonnet-5-5` / `claude-opus-5-5` for richer conversation |
+| `CLAUDE_MODEL` | `claude-haiku-5-5` | Tested configuration: fastest, about $0.004 per call. `claude-sonnet-5-5` / `claude-opus-5-5` for richer conversation |
 | `CLAUDE_EFFORT`, `CLAUDE_THINKING` | `low`, `adaptive` | `CLAUDE_THINKING=off` disables thinking on Haiku/Sonnet 5.5 (lower latency, slightly weaker) |
 | `SIM_MODEL` | `claude-haiku-5-5` | Simulated retailer + judge in `eval/` |
-| `SPEND_CAP_USD` | `50` | **Hard spend cap**: every Claude call is priced (list price +25%) and recorded in `outputs/spend_ledger.jsonl`, shared across processes; requests stop once the cap is reached |
+| `SPEND_CAP_USD` | `4` | **Hard spend cap**: every Claude call is priced (list price +25%) and recorded in `outputs/spend_ledger.jsonl`, shared across processes; requests stop once the cap is reached |
 
 Latency measures: prompt caching (about 95% of input tokens served from cache), cache pre-warm when a retailer is selected, sentence-level TTS streaming, and a short spoken "ji…" while tools run.

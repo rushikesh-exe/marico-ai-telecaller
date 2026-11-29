@@ -23,7 +23,7 @@ AWS_REGION = os.getenv("AWS_REGION", "us-east-1")
 
 # Claude settings. Opus 5.5 is the default; switch to claude-sonnet-5-5 / claude-haiku-5-5
 # via CLAUDE_MODEL if first-token latency is too high for live voice.
-CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "claude-opus-5-5")
+CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "claude-haiku-5-5")
 CLAUDE_EFFORT = os.getenv("CLAUDE_EFFORT", "low")
 # "off" turns thinking off for voice latency where the model allows it (Haiku 5.5: disabled;
 # Sonnet 5.5: between_tools). Opus 5.5 always thinks; effort is its only control.
@@ -48,7 +48,7 @@ FALLBACK_BETA = "server-side-fallback-2026-07-01"
 SIM_MODEL = os.getenv("SIM_MODEL", "claude-haiku-5-5")
 
 # Hard spend cap across all Claude calls (USD, persistent ledger in outputs/spend_ledger.jsonl).
-SPEND_CAP_USD = float(os.getenv("SPEND_CAP_USD", "50"))
+SPEND_CAP_USD = float(os.getenv("SPEND_CAP_USD", "4"))
 SPEND_RESERVE_USD = float(os.getenv("SPEND_RESERVE_USD", "0.50"))   # headroom for one in-flight request
 PRICE_SAFETY_MULTIPLIER = float(os.getenv("PRICE_SAFETY_MULTIPLIER", "1.25"))
 
