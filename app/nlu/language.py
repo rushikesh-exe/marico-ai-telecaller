@@ -17,7 +17,10 @@ HINGLISH = {
     "dijiye", "kar", "karo", "kariye", "aur", "mein", "bhai", "ji", "theek", "thik", "accha", "achha",
     "kitna", "kitne", "chahiye", "wala", "wali", "abhi", "baad", "kal", "pichhli", "pichli", "baar", "bolo",
     "boliye", "hoon", "hu", "raha", "rahi", "tha", "thi", "lena", "lo", "dukaan", "maal", "stock", "bas",
-    "sirf", "nahi", "mat", "haanji", "zyada", "kam", "thoda",
+    "sirf", "nahi", "mat", "haanji", "zyada", "kam", "thoda", "hain", "ho", "gaye", "gaya", "gayi", "kaun", "sa",
+    "se", "ko", "ne", "jodoon", "jod", "dein", "doon", "karoon", "rahe", "wale", "shukriya", "bahut", "ye", "yeh",
+    "woh", "aapka", "aapki", "aapke", "apka", "apki", "hum", "kitni", "chahiye", "dijiye", "lijiye", "bhejiye",
+    "kariye", "bataiye", "boliye", "achha", "acha", "kyun", "agar", "lekin", "toh",
 }
 LOCALE = {"hi": "hi-IN", "en": "en-IN", "bn": "bn-IN", "gu": "gu-IN", "or": "or-IN", "ta": "ta-IN",
           "te": "te-IN", "kn": "kn-IN", "ml": "ml-IN", "pa": "pa-IN", "mr": "mr-IN", "as": "as-IN"}

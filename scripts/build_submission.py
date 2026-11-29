@@ -31,11 +31,28 @@ def md_table_to_html(md: str) -> str:
     return "\n".join(out)
 
 
+def latest_full_run() -> dict | None:
+    """Most recent run that covered all scenarios (targeted re-runs of a few scenarios are skipped)."""
+    for f in sorted((ROOT / "eval" / "results").glob("results_*.json"), reverse=True):
+        data = json.loads(f.read_text(encoding="utf-8"))
+        if data["summary"]["scenarios"] >= 25:
+            return data
+    return None
+
+
 def eval_section() -> tuple[str, dict]:
-    files = sorted((ROOT / "eval" / "results").glob("results_*.json"))
-    if not files:
+    data = latest_full_run()
+    if not data:
         return "<p>No evaluation run yet.</p>", {}
-    data = json.loads(files[-1].read_text(encoding="utf-8"))
+    md = ["| Scenario | Retailer | Result | Outcome | Judge note |", "|---|---|---|---|---|"]
+    for r in data["results"]:
+        t = r["trials"][-1]
+        md.append(f"| {r['id']} | {r['retailer']} | {'PASS' if r['pass_all_k'] else 'FAIL'} | {t['outcome']} | "
+                  f"{t['judge']['reason'][:140].replace('|', '/')} |")
+    s0 = data["summary"]
+    md.append(f"\n**pass^{s0['k']} = {s0['pass^k']:.0%}** on {s0['scenarios']} scenarios, agent `{s0['model']}`, "
+              f"simulator/judge `{s0['sim_model']}`, run {s0['run_at']}.")
+    (ROOT / "eval" / "results" / "latest.md").write_text("\n".join(md), encoding="utf-8")
     s = data["summary"]
     rows = ["<table><tr><th>Scenario</th><th>Retailer</th><th>Result</th><th>Outcome</th><th>Judge note</th></tr>"]
     for r in data["results"]:
@@ -48,10 +65,9 @@ def eval_section() -> tuple[str, dict]:
 
 
 def sample_call() -> str:
-    files = sorted((ROOT / "eval" / "results").glob("results_*.json"))
-    if not files:
+    data = latest_full_run()
+    if not data:
         return ""
-    data = json.loads(files[-1].read_text(encoding="utf-8"))
     pick = next((r for r in data["results"] if r["id"] == "S1-lang-switch" and r["pass_all_k"]), None) or \
         next((r for r in data["results"] if r["pass_all_k"] and r["trials"][-1]["order"]), None)
     if not pick:

@@ -63,6 +63,10 @@ def test_explicit_language_request(text, code):
     ("Haan bataiye, Parachute ka stock thoda kam hai", "hi"),
     ("हाँ बताइए, पैराशूट का स्टॉक कम है", "hi"),
     ("Actually let's continue in English, I need fifteen bottles", "en"),
+    ("Parachute Coconut Oil 500 ml, 12 piece add ho gaye hain. Aur kaun sa item chahiye?", "hi"),
+    ("Your order is placed with the distributor. Thank you and have a good day.", "en"),
+    ("Send it to me", "en"),
+    ("Please add 4 Saffola Gold 1 litre as well", "en"),
     ("ஆமாம், பாராசூட் வேண்டும்", "ta"),
 ])
 def test_language(text, lang):

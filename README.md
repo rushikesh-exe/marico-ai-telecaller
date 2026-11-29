@@ -15,7 +15,7 @@ Open **http://127.0.0.1:8000 in Microsoft Edge** (best Hindi/English neural voic
 Other entry points:
 ```powershell
 .\.venv\Scripts\python.exe -m app.cli --retailer R003      # text-mode call in the terminal (/lowconf <text> simulates bad ASR)
-.\.venv\Scripts\python.exe -m pytest -q                    # 38 deterministic tests (units, NB model, guards, spend cap, language)
+.\.venv\Scripts\python.exe -m pytest -q                    # 42 deterministic tests (units, NB model, guards, spend cap, language)
 .\.venv\Scripts\python.exe eval\run_scenarios.py           # 19 workbook + 6 surprise scenarios, Claude-simulated retailer + judge
 .\.venv\Scripts\python.exe scripts\simulate_impact.py      # simulated A/B → docs/business_impact_simulation.md
 .\.venv\Scripts\python.exe scripts\load_test_engine.py 2000 # no-cost load test of the decision layer (≈36 calls/s/process)

@@ -147,7 +147,10 @@ class CallSession:
                                 "t": datetime.now().isoformat(timespec="seconds")})
         content = [{"type": "text", "text": text}]
         pref = self._lang_code(self.retailer.language)
-        if switched or lang != pref:
+        if lang == "hi" and not re.search(r"[ऀ-ॿ]", text):
+            # typed / romanised Hindi: keep replies in Devanagari so the hi-IN voice pronounces them well
+            content.append({"type": "text", "text": "[Reply in Hindi written in Devanagari script.]"})
+        elif switched or lang != pref:
             # Deterministic language steering: the model mirrors the retailer's current language.
             name = LANG_NAMES.get(lang, "the retailer's language")
             content.append({"type": "text", "text": f"[Language: the retailer is now speaking {name}. "
