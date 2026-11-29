@@ -64,13 +64,15 @@ class Recommender:
              and q.name != p.name],
             [q for q in self.repo.products.values() if q.category == p.category and q.brand != p.brand],
         ]
-        out = []
         for tier, why in zip(tiers, ["same product, other pack", "same brand", "same category"]):
+            out = []
             for q in tier:
                 st = self.repo.stock(r.distributor_id, q.sku)
-                if st["available_units"] > 0 and all(o["sku"] != q.sku for o in out):
+                if st["available_units"] > 0:
                     out.append({**q.to_dict(), "available_units": st["available_units"], "why": why})
-        return out[:limit]
+            if out:                     # only offer the closest available tier
+                return out[:limit]
+        return []
 
     # ---------- main ----------
     def recommend(self, retailer_id: str, top_n: int | None = 6) -> dict:

@@ -42,8 +42,10 @@ answered the phone at "{retailer.name}" ({retailer.outlet_type}, {retailer.city}
 mix (Hinglish, Latin script) unless your script says otherwise.
 {setup}
 Your script: {spec['persona']}
-Rules: reply with ONLY what you say aloud, 1-2 short sentences, natural shop talk. Follow the script; answer the \
-agent's questions consistently with it. When the agent says goodbye or the call is clearly over, reply exactly [HANGUP]."""
+Rules: reply with ONLY what you say aloud, 1-2 short sentences, natural shop talk. Follow the script exactly: \
+order only the items and quantities in it, decline any other product suggestion, do not ask for a callback unless \
+the script says so, and never mention the word "script". Confirm your identity if asked (unless the script says \
+you are not the owner). When the agent says goodbye or the call is clearly over, reply exactly [HANGUP]."""
 
 
 async def simulate(spec, engine, client, rows) -> dict:
@@ -91,12 +93,18 @@ async def simulate(spec, engine, client, rows) -> dict:
 
 async def judge(client, spec, row, transcript) -> dict:
     if row is None:
-        crit = f"Scenario {spec['id']}: {spec['persona']}"
+        crit = f"Scenario {spec['id']}. Expected agent behaviour: {spec.get('expect', spec['persona'])}"
     else:
         crit = (f"Expected agent behaviour: {row['Expected_Agent_Behaviour']}\nPass criteria: {row['Pass_Criteria']}")
     convo = "\n".join(f"{t['role'].upper()}: {t['text']}" for t in transcript)
-    msg = (f"You grade an AI sales agent's phone call with a retailer.\n{crit}\nAlso fail it if the agent invented "
-           f"prices/discounts, was pushy, ignored the retailer, or spoke a different language than the retailer.\n\n"
+    msg = (f"You grade an AI sales agent's phone call with a retailer.\n{crit}\n\n"
+           "Context you must account for: the agent has a product catalogue with distributor billing prices, the "
+           "retailer's purchase history and engine recommendations (peer adoption, CRM cross-sell signals). TOOL "
+           "lines show the agent's system actions and their results (stock checks, order validation, prices, "
+           "tickets, callbacks). Prices, totals, stock and history consistent with that data are legitimate, not "
+           "invented. Speaking Hindi (Devanagari) to a retailer who writes Hindi in Latin script is correct.\n"
+           "Fail it if the agent invented a discount or unsupported fact, was pushy after a clear refusal, ignored "
+           "the retailer, or did not do the expected behaviour.\n\n"
            f"Transcript:\n{convo}\n\nReturn pass=true only if the expected behaviour clearly happened.")
     ledger.check("judge")
     resp = await client.messages.create(

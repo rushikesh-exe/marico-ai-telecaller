@@ -1,5 +1,6 @@
 """Call session: Claude streaming tool loop over the deterministic tools."""
 import logging
+import re
 import time
 import uuid
 from datetime import datetime
@@ -14,12 +15,15 @@ from app.agent.tools import TOOLS, ToolExecutor, tool_result_text
 from app.engine import Engine
 from app.integration.schemas import CallOutcome
 from app.llm import get_client as client
-from app.nlu.language import detect, locale_for
+from app.nlu.language import detect, explicit_request, locale_for
 from app.spend import BudgetExceeded, ledger
 
 log = logging.getLogger("saathi")
 MAX_TOOL_ROUNDS = 8
 LOW_CONFIDENCE = 0.6
+LANG_NAMES = {"hi": "Hindi (Devanagari script)", "en": "English", "ta": "Tamil", "te": "Telugu", "gu": "Gujarati",
+              "mr": "Marathi", "kn": "Kannada", "ml": "Malayalam", "bn": "Bengali", "or": "Odia", "as": "Assamese",
+              "pa": "Punjabi"}
 _auto_cache = True          # top-level cache_control; switched off if a provider rejects it
 
 
@@ -49,6 +53,7 @@ class CallSession:
         self.ended = False
         self.current_language = self._lang_code(self.retailer.language)
         self.languages_used = [self.current_language]
+        self.lang_lock: str | None = None
         self.use_fallbacks = config.CLAUDE_FALLBACKS
         self.latencies: list[float] = []
 
@@ -122,6 +127,18 @@ class CallSession:
     async def user_turn(self, text: str, confidence: float | None = None) -> AsyncIterator[dict]:
         text = text.strip()
         lang = self._refine(detect(text))
+        if lang == "en" and len(text.split()) < 3:      # "OK" / "yes" alone is not a language switch
+            lang = self.current_language
+        requested = explicit_request(text)
+        if requested:                                   # explicit request wins and stays until changed
+            lang = self.lang_lock = requested
+        elif self.lang_lock and lang != self.lang_lock:
+            # keep the requested language unless the retailer clearly switched script (e.g. Devanagari)
+            if not re.search(r"[ऀ-ൿ]", text):
+                lang = self.lang_lock
+            else:
+                self.lang_lock = None
+        switched = lang != self.current_language
         if lang != self.current_language:
             self.current_language = lang
             if lang not in self.languages_used:
@@ -129,6 +146,12 @@ class CallSession:
         self.transcript.append({"role": "retailer", "text": text, "lang": lang, "confidence": confidence,
                                 "t": datetime.now().isoformat(timespec="seconds")})
         content = [{"type": "text", "text": text}]
+        pref = self._lang_code(self.retailer.language)
+        if switched or lang != pref:
+            # Deterministic language steering: the model mirrors the retailer's current language.
+            name = LANG_NAMES.get(lang, "the retailer's language")
+            content.append({"type": "text", "text": f"[Language: the retailer is now speaking {name}. "
+                                                    f"Reply only in {name}.]"})
         if confidence is not None and confidence < LOW_CONFIDENCE:
             self.tools.signals.low_confidence_turns += 1
             advice = self.engine.escalation.advise(self.tools.signals)
@@ -215,6 +238,9 @@ class CallSession:
             results = []
             for tu in tool_uses:
                 res = self.tools.execute(tu.name, dict(tu.input))
+                self.transcript.append({"role": "tool", "text": f"{tu.name}({tool_result_text(dict(tu.input))}) -> "
+                                                                f"{tool_result_text(res)[:400]}",
+                                        "t": datetime.now().isoformat(timespec="seconds")})
                 yield {"type": "tool", "name": tu.name, "input": dict(tu.input), "result": res}
                 results.append({"type": "tool_result", "tool_use_id": tu.id, "content": tool_result_text(res)})
             self.messages.append({"role": "user", "content": results})

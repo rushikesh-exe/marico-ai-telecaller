@@ -63,7 +63,7 @@ function renderWhy(d, plan) {
     <h4>Cross-sell (Beta-Binomial peer adoption, Thompson-ranked)</h4>
     <table><tr><th>SKU</th><th class="num">peers</th><th class="num">P(adopt)</th><th class="num">starter</th><th>signal</th></tr>${cross || '<tr><td colspan="5" class="muted">No candidate above 0.25</td></tr>'}</table>
     ${up}
-    <p class="muted">Rec qty = NB quantile at service level τ (0.85 fast / 0.65 slow movers) over the order cycle + lead time, minus estimated on-hand stock, capped at distributor stock.</p>`;
+    <p class="muted">Rec qty = NB quantile at service level τ (0.75 fast / 0.60 slow movers) over the retailer's revealed reorder cycle + lead time, minus estimated on-hand stock, capped at distributor stock.</p>`;
 }
 
 // ---------------- transcript ----------------
@@ -251,4 +251,9 @@ document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () 
   document.querySelectorAll(".tab-body").forEach((b) => b.classList.toggle("hidden", b.id !== "tab-" + t.dataset.tab));
 }));
 if (!SR) addMsg("system", "Speech recognition not available in this browser: use Edge/Chrome, or type.");
-loadMeta(); loadQueue();
+loadMeta();
+loadQueue().then(() => {
+  const q = new URLSearchParams(location.search);       // e.g. ?rid=R003&tab=why (demo deep link)
+  if (q.get("rid")) selectRetailer(q.get("rid").toUpperCase());
+  if (q.get("tab")) document.querySelector(`.tab[data-tab="${q.get("tab")}"]`)?.click();
+});

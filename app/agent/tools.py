@@ -207,7 +207,10 @@ class ToolExecutor:
 
     def t_end_call(self, outcome: str, summary: str) -> dict:
         self.session.end(outcome, summary)
-        return {"ok": True, "instruction": "Say a brief, warm goodbye in the retailer's language. Nothing else."}
+        from app.agent.orchestrator import LANG_NAMES
+        lang = LANG_NAMES.get(self.session.current_language, "the retailer's language")
+        return {"ok": True, "instruction": f"If you have not already said goodbye in this turn, say one brief, warm "
+                                           f"goodbye in {lang}; otherwise say nothing more."}
 
 
 def tool_result_text(result: dict) -> str:

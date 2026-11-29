@@ -31,6 +31,22 @@ OMS adapter: idempotent OrderRecord → POST /oms/orders · orders.jsonl / order
 ## Latency budget (target under 1.5 s to first audio)
 STT final result (~300 ms, browser) → Claude first token (measured per turn and shown in the transcript tag) → TTS starts on the first complete sentence. Levers: Haiku 5.5 for routine turns, effort `low`, prompt caching (static system and tools), short spoken replies, and tool calls batched in one turn.
 
+## From this prototype to thousands of concurrent calls
+**Where the prototype is today:** one Python process, call state in memory, file-based OMS and spend ledger, browser speech. All business logic is in stateless functions over the data, so the scale-out path is mostly infrastructure, not a rewrite.
+
+**Measured:** `scripts/load_test_engine.py` runs 2,000 simulated calls through the full decision layer (recommendations, 3 validated order updates including a stock rejection, read-back, confirmation, OMS write) with no LLM. **One process handled ≈ 36 calls/s (≈ 130,000 calls/hour), median 220 ms per call under 8-thread contention.** The decision layer needs well under one CPU core for 5 lakh calls/day. The real scaling work is telephony, speech and LLM concurrency.
+
+| Step | Change | Why |
+|---|---|---|
+| 1. Stateless call workers | Persist `CallSession` (messages + order state) in Redis keyed by call_id; run N async workers behind a load balancer; Kubernetes HPA on active calls | Any worker can serve any turn; a worker crash does not lose an order |
+| 2. Media layer | SIP trunks → LiveKit Agents / Pipecat media workers (async, ~50–100 calls per pod) with streaming STT/TTS, VAD and barge-in | Browser speech does not scale; streaming keeps latency < 1.5 s |
+| 3. LLM capacity | 2,100 concurrent calls ≈ 15 requests per call over 2.5 min ≈ **~210 requests/s**. Use a high rate-limit tier or several workspaces/regions (or Bedrock provisioned throughput). Prompt caching keeps ~95% of input as cache reads. Haiku 5.5 by default, larger model only for complaints and low confidence | Measured ≈ $0.004 per call → 5 lakh calls ≈ $2,000/day (≈ ₹0.33/call) of LLM |
+| 4. Precompute decisions | Nightly batch writes recommendations, P(due) and the call queue to Redis/Postgres; calls read them in O(1) | Removes per-call pandas work; the queue drives the dialler |
+| 5. Data platform | Excel → Postgres (masters, history); distributor stock via DMS API with a short-TTL cache, re-validated at confirmation | Live stock at scale; still no over-stock orders |
+| 6. Order integration | Idempotent order_id, outbox → Kafka → DMS/OMS, retries and dead-letter queue | Exactly-once order creation under load |
+| 7. Spend & safety at scale | Ledger → central metering (Redis counters per workspace/day) with hard caps and alerts; per-tenant budgets | The prototype's hard-cap principle, made distributed |
+| 8. Quality at scale | `eval/run_scenarios.py` as a CI regression gate; nightly simulated calls; QA sampling dashboard; latency/outcome SLOs | Prompt or model changes can't silently regress |
+
 ## Scale roadmap: 5 lakh outlets called per day
 | Dimension | Design |
 |---|---|

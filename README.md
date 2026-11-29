@@ -18,7 +18,10 @@ Other entry points:
 .\.venv\Scripts\python.exe -m pytest -q                    # 30 deterministic tests (units, NB model, guards)
 .\.venv\Scripts\python.exe eval\run_scenarios.py           # 19 workbook + 6 surprise scenarios, Claude-simulated retailer + judge
 .\.venv\Scripts\python.exe scripts\simulate_impact.py      # simulated A/B → docs/business_impact_simulation.md
+.\.venv\Scripts\python.exe scripts\load_test_engine.py 2000 # no-cost load test of the decision layer (≈36 calls/s/process)
+.\.venv\Scripts\python.exe scripts\build_submission.py     # regenerate docs/submission.pdf from live results
 ```
+What is tested and a 5-minute manual check: [docs/testing_guide.md](docs/testing_guide.md). Live demo script and Q&A cheat sheet: [docs/demo_script.md](docs/demo_script.md). Scaling from this prototype to thousands of concurrent calls: [docs/architecture.md](docs/architecture.md#from-this-prototype-to-thousands-of-concurrent-calls).
 
 ## What maps to the brief
 | Deliverable | Where |
@@ -28,7 +31,8 @@ Other entry points:
 | C. Business logic: when to call, what, how much, cross-sell, escalation | [docs/business_logic.md](docs/business_logic.md), `app/intelligence/` |
 | D. Business impact | [docs/business_impact_simulation.md](docs/business_impact_simulation.md) |
 | E. Future roadmap | [docs/future_roadmap.md](docs/future_roadmap.md) |
-| Evaluation | `eval/` → `eval/results/latest.md` |
+| Evaluation | `eval/` → `eval/results/latest.md` (19 workbook + 6 surprise scenarios, Claude-simulated retailer, state checks + LLM judge) |
+| Submission document | [docs/submission.pdf](docs/submission.pdf) |
 
 | Agent capability (brief §3) | How |
 |---|---|
@@ -72,5 +76,13 @@ data/raw/            companion workbook (synthetic)
 - 16 distributor-SKU pairs are out of stock; 43 are low stock. The inventory snapshot date (2026-11-20) equals the history snapshot date.
 - 10 languages across retailers (Hindi 30, Tamil 15, Gujarati/Marathi/Telugu 10 each, …).
 
-## Configuration
-`CLAUDE_MODEL` (default `claude-opus-5-5`; use `claude-haiku-5-5` for the lowest voice latency), `CLAUDE_EFFORT` (default `low`), `CLAUDE_FALLBACKS` (server-side refusal fallback, on by default), `DATA_PATH`, `SIM_MODEL`.
+## Configuration (`.env`, see `.env.example`)
+| Variable | Default | Notes |
+|---|---|---|
+| `CLAUDE_PROVIDER` | `anthropic` | `anthropic` (API key / `ant auth login`) or `bedrock` (Amazon Bedrock: `AWS_REGION` + Bedrock API key or IAM keys) |
+| `CLAUDE_MODEL` | `claude-opus-5-5` | The prototype runs on `claude-haiku-5-5` (fastest, about $0.004 per call); `claude-sonnet-5-5` / `claude-opus-5-5` for richer conversation |
+| `CLAUDE_EFFORT`, `CLAUDE_THINKING` | `low`, `adaptive` | `CLAUDE_THINKING=off` disables thinking on Haiku/Sonnet 5.5 (lower latency, slightly weaker) |
+| `SIM_MODEL` | `claude-haiku-5-5` | Simulated retailer + judge in `eval/` |
+| `SPEND_CAP_USD` | `50` | **Hard spend cap**: every Claude call is priced (list price +25%) and recorded in `outputs/spend_ledger.jsonl`, shared across processes; requests stop once the cap is reached |
+
+Latency measures: prompt caching (about 95% of input tokens served from cache), cache pre-warm when a retailer is selected, sentence-level TTS streaming, and a short spoken "ji…" while tools run.

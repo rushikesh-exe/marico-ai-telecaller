@@ -42,6 +42,29 @@ def detect(text: str) -> str:
     return "hi" if hits / len(words) >= 0.2 else "en"
 
 
+REQUEST_PATTERNS = [
+    (r"\b(english|angrezi|angreji)\s*(me|mein|main|mai|mei)\b|\b(in|speak|talk in|continue in)\s+english\b"
+     r"|अंग्रेज़ी\s*में|इंग्लिश\s*में", "en"),
+    (r"\b(hindi)\s*(me|mein|main|mai|mei)\b|\b(in|speak|talk in|continue in)\s+hindi\b|हिंदी\s*में|हिन्दी\s*में", "hi"),
+    (r"\b(in|speak|talk in|continue in)\s+tamil\b|\btamil\s*(me|mein|la)\b", "ta"),
+    (r"\b(in|speak|talk in|continue in)\s+telugu\b|\btelugu\s*(me|mein|lo)\b", "te"),
+    (r"\b(in|speak|talk in|continue in)\s+(marathi|gujarati|kannada|bengali|bangla|malayalam)\b", "_named"),
+]
+_NAMED = {"marathi": "mr", "gujarati": "gu", "kannada": "kn", "bengali": "bn", "bangla": "bn", "malayalam": "ml"}
+
+
+def explicit_request(text: str) -> str | None:
+    """Detect an explicit request to switch language ("English mein baat karo", "in Hindi please")."""
+    low = text.lower()
+    for pat, code in REQUEST_PATTERNS:
+        m = re.search(pat, low)
+        if m:
+            if code == "_named":
+                return _NAMED.get(m.group(2))
+            return code
+    return None
+
+
 def locale_for(code_or_name: str) -> str:
     c = NAME_TO_CODE.get(code_or_name.lower(), code_or_name.lower())
     return LOCALE.get(c, "en-IN")

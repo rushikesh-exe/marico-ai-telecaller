@@ -47,6 +47,18 @@ def test_conversions(engine):
     assert not to_selling_units(2, "kg", p001).ok                # kg makes no sense for oil in ml
 
 
+@pytest.mark.parametrize("text,code", [
+    ("Theek hai, lekin abhi se hum English mein baat karenge", "en"),
+    ("Can we continue in English please", "en"),
+    ("ab Hindi mein boliye", "hi"),
+    ("please speak in Tamil", "ta"),
+    ("Parachute 500 ml ke 6 piece", None),
+])
+def test_explicit_language_request(text, code):
+    from app.nlu.language import explicit_request
+    assert explicit_request(text) == code
+
+
 @pytest.mark.parametrize("text,lang", [
     ("Haan bataiye, Parachute ka stock thoda kam hai", "hi"),
     ("हाँ बताइए, पैराशूट का स्टॉक कम है", "hi"),

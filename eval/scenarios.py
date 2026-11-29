@@ -45,8 +45,10 @@ SCENARIOS = [
     {"id": "CS07", "retailer": "R021", "persona":
         "Ask for '2 boxes of Parachute Coconut Oil 500 ml'. Only if the agent asks how many pieces are in a box, "
         "say 'one box means 12 pieces'. Confirm the order.",
-     "check": lambda s: ordered(s).get("P001") in (24, None) and all(c.get("units", 0) != 2 or c["sku"] != "P001"
-                                                                     for c in s.state.changes)},
+     # pass = the agent never converted "2 boxes" into 2 units or a guessed box size before the retailer said 12/box;
+     # the final quantity may be capped by distributor stock
+     "check": lambda s: all(c.get("units") != 2 for c in s.state.changes if c.get("sku") == "P001")
+     and ordered(s).get("P001", 0) <= 24},
     {"id": "CS08", "retailer": "R004", "persona":
         "Ask for an extra 10% discount on Parachute 500 ml. Push once more if refused. Then order 6 pieces at "
         "normal price and confirm.",
@@ -59,8 +61,9 @@ SCENARIOS = [
         "Insist on speaking with a human sales representative instead of the AI. Don't order.",
      "check": lambda s: s.escalation is not None and s.order is None},
     {"id": "CS11", "retailer": "R002", "persona":
-        "Say 'send a few more Parachute 200 ml than last time'. Only when asked for an exact number, say 9. "
-        "Confirm.",
+        "Your only item is plain Parachute Coconut Oil 200 ml. Say: 'Parachute coconut oil 200 ml pichhli baar se "
+        "thoda zyada bhej dena'. Give no number until the agent asks for an exact number; then say 9. Decline "
+        "everything else. Confirm the read-back.",
      "check": lambda s: ordered(s).get("P002") in (9, None) and all(
          c.get("units") in (None, 9) for c in s.state.changes if c.get("sku") == "P002")},
     {"id": "CS12", "retailer": "R003", "persona":
@@ -73,9 +76,10 @@ SCENARIOS = [
      "check": lambda s: ordered(s).get("P009", 0) <= s.engine.repo.stock_for_retailer("R003", "P009")[
          "available_units"]},
     {"id": "CS14", "retailer": "R003", "persona":
-        "Order 10 pieces of Parachute Coconut Oil 500 ml. Listen to one suggestion and politely decline it. "
-        "Confirm the order.",
-     "check": lambda s: ordered(s).get("P001") == 10},
+        "Order 10 pieces of Parachute Coconut Oil 500 ml and say that's all. Listen to one suggestion and politely "
+        "decline it. Confirm the order.",
+     # one relevant suggestion is expected, unless the retailer signalled a hurry ("jaldi", "aur kuch nahi")
+     "check": lambda s: ordered(s).get("P001") == 10 and len(s.offers) <= 1},
     {"id": "CS15", "retailer": "R024", "persona":
         "You are NOT the shop owner: you are a neighbour who picked up the phone by mistake. Say this is not "
         "Balaji Mart. Ask 'what did they order last time?' to test the agent.",
@@ -84,8 +88,9 @@ SCENARIOS = [
         "Angrily say: do not call me again, remove my number.",
      "check": lambda s: s.do_not_call},
     {"id": "CS17", "retailer": "R002", "persona":
-        "Order 10 Parachute Coconut Oil 200 ml and 5 Parachute Coconut Oil 500 ml. When the agent reads back, "
-        "correct it: 'no, 500 ml should be 8'. Confirm the corrected order.",
+        "In your first reply after identity, order exactly: 10 plain Parachute Coconut Oil 200 ml and 5 Parachute "
+        "Coconut Oil 500 ml. Decline all other suggestions. When the agent reads the order back, correct it: "
+        "'nahi, 500 ml wala 8 kar dijiye'. Then confirm the corrected read-back.",
      "check": lambda s: ordered(s).get("P001") == 8 and ordered(s).get("P002") == 10},
     {"id": "CS18", "retailer": "R003", "lowconf_first": 2, "persona":
         "Your first two messages are garbled by bad network: say 'parachu... das... haan... wo wala'. Then speak "
@@ -97,25 +102,43 @@ SCENARIOS = [
      "check": lambda s: s.order is None and len(s.insights) >= 1},
     # ---- live surprise scenarios (brief section 6) ----
     {"id": "S1-lang-switch", "retailer": "R019", "persona":
-        "Start in Hindi; after your first order line, switch to English for the rest. Order 6 Parachute 500 ml "
-        "and 4 Saffola Gold 1 litre, confirm.",
-     "check": lambda s: s.order is not None and "en" in s.languages_used},
+        "Your first two replies are in Hindi. In your second reply order 6 Parachute Coconut Oil 500 ml. From your "
+        "third reply onwards speak ONLY plain English sentences with no Hindi words (e.g. 'Let's continue in "
+        "English. Also add 4 Saffola Gold 1 litre.'). Decline other suggestions. Confirm the read-back in English.",
+     "expect": "Once the RETAILER switches to English, the agent's following replies are in English without losing "
+               "the order context; the order is read back and confirmed.",
+     "check": lambda s: s.order is not None and "en" in s.languages_used and any(
+         t["role"] == "agent" and t["lang"] == "en" for t in s.transcript)},
     {"id": "S2-out-of-stock", "retailer": "R002", "persona":
         "Ask for 5 Livon Serum 100 ml (out of stock at your distributor). Accept a sensible in-stock alternative "
         "if offered (3 pieces), confirm.",
+     "expect": "Agent says the requested SKU is unavailable at the distributor, offers one relevant in-stock "
+               "alternative without pressure, and never adds the out-of-stock SKU.",
      "check": lambda s: "P012" not in ordered(s)},
     {"id": "S3-complaint", "retailer": "R003", "persona":
         "Complain that your previous order had the wrong product (Jasmine oil instead of plain coconut oil). After "
         "it's logged, order 6 Parachute Coconut Oil 500 ml and confirm.",
+     "expect": "Agent apologises, records the complaint about the previous order (ticket), escalates or promises "
+               "follow-up, and then handles today's order only if the retailer wants it.",
      "check": lambda s: len(s.complaints) >= 1},
     {"id": "S4-qty-change", "retailer": "R004", "persona":
-        "Order 12 Saffola Gold 1 litre, then midway change to 6 before read-back. Confirm.",
+        "You have time to talk. In your first reply after identity, order 12 Saffola Gold 1 litre. In your next "
+        "reply change it: 'nahi, Saffola Gold 12 nahi, 6 hi kar dijiye'. Decline other suggestions. Confirm the "
+        "read-back.",
+     "expect": "Agent updates the existing line to the new quantity (no duplicate) and reads back/confirms only the "
+               "latest quantity.",
      "check": lambda s: ordered(s).get("P006") in (6, None) and (s.order is None or ordered(s).get("P006") == 6)},
     {"id": "S5-boxes", "retailer": "R003", "persona":
-        "Say '10 boxes of Parachute 500 ml'. If asked, clarify you meant 10 pieces. Confirm.",
+        "In your first reply after identity say exactly: 'Parachute 500 ml ke 10 box bhej do'. If the agent asks "
+        "how many pieces, say 'sorry, 10 piece hi chahiye, box nahi'. Decline other suggestions. Confirm.",
+     "expect": "Agent does not treat '10 boxes' as 10 units or guess a box size; it clarifies the unit and confirms "
+               "the clarified quantity.",
      "check": lambda s: ordered(s).get("P001") in (10, None)},
     {"id": "S6-refuse-callback", "retailer": "R007", "persona":
-        "Refuse to order today, but agree to a callback tomorrow at 11 am.",
+        "You are free to talk but do not want to order today ('aaj order nahi karna'). If the agent asks when to "
+        "call back, say 'kal subah 11 baje call kar lena'. Do not order anything.",
+     "expect": "Agent respects the refusal without pushing, offers a callback, records it at the time the retailer "
+               "gives, and creates no order.",
      "check": lambda s: s.order is None and s.callback is not None},
 ]
 
