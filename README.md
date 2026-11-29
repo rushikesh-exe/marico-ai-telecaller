@@ -33,6 +33,7 @@ What is tested and a 5-minute manual check: [docs/testing_guide.md](docs/testing
 | E. Future roadmap | [docs/future_roadmap.md](docs/future_roadmap.md) |
 | Evaluation | `eval/` → `eval/results/latest.md` (19 workbook + 6 surprise scenarios, Claude-simulated retailer, state checks + LLM judge) |
 | Submission document | [docs/submission.pdf](docs/submission.pdf) |
+| Architecture deck (5 slides: architecture, stack, integrations, scale) | [docs/Marico_Saathi_Architecture.pptx](docs/Marico_Saathi_Architecture.pptx) |
 
 | Agent capability (brief §3) | How |
 |---|---|

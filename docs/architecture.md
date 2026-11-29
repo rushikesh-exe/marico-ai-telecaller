@@ -21,7 +21,7 @@ OMS adapter: idempotent OrderRecord → POST /oms/orders · orders.jsonl / order
 | Component | Prototype choice | Why |
 |---|---|---|
 | Voice interface | Browser call console (simulated outbound call; the brief requires simulation or consent-based calling). Typed fallback. | Zero telephony risk in a live demo; same session API a SIP media worker would use |
-| Speech-to-text | Web Speech API (Edge/Chrome), locale switched per turn from the agent's detected language; ASR confidence forwarded | Free, supports hi-IN, en-IN and 8 other Indian locales |
+| Speech-to-text | Web Speech API (Edge/Chrome), locale switched per turn from the agent's detected language; ASR confidence forwarded | Free, supports hi-IN, en-IN and regional Indian locales (Edge/Chrome) |
 | Text-to-speech | `speechSynthesis` with Edge neural voices; sentence-level streaming (speaks while Claude is still generating) | Natural Hindi / English voices without keys |
 | Language model | Claude `claude-haiku-5-5` (tested configuration, ≈ $0.004/call; configurable to `claude-sonnet-5-5` / `claude-opus-5-5`, Anthropic API or Amazon Bedrock), effort `low`, streaming, strict tool schemas, prompt caching with pre-warm | Fast, cheap, strong Hinglish understanding; code-enforced policies make a small model safe |
 | Conversation logic | Stage-guided system prompt (greet → identity/consent → context → order → cross-sell → read-back → confirm → close) plus side branches (callback, complaint, escalate, OOS, DNC, wrong person) enforced by tool guards | Natural flow with hard guarantees |
