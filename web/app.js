@@ -10,7 +10,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 async function loadMeta() {
   try {
     const h = await (await fetch("/api/health")).json();
-    $("meta").innerHTML = `Model <b>${esc(h.model)}</b> · effort ${esc(h.effort)} · data as of ${esc(h.as_of)} · ${h.retailers} retailers · ${h.skus} SKUs`;
+    $("meta").innerHTML = `${esc(h.provider)} · <b>${esc(h.model)}</b> · effort ${esc(h.effort)} · data as of ${esc(h.as_of)} · ${h.retailers} retailers · ${h.skus} SKUs<br>Spend guard: $${h.spend.spent_usd.toFixed(2)} of $${h.spend.cap_usd.toFixed(0)} cap`;
   } catch { $("meta").textContent = "server not reachable"; }
 }
 async function loadQueue() {

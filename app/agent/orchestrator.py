@@ -13,20 +13,14 @@ from app.agent.prompts import call_context, system_blocks
 from app.agent.tools import TOOLS, ToolExecutor, tool_result_text
 from app.engine import Engine
 from app.integration.schemas import CallOutcome
+from app.llm import get_client as client
 from app.nlu.language import detect, locale_for
+from app.spend import BudgetExceeded, ledger
 
 log = logging.getLogger("saathi")
 MAX_TOOL_ROUNDS = 8
 LOW_CONFIDENCE = 0.6
-
-_client: anthropic.AsyncAnthropic | None = None
-
-
-def client() -> anthropic.AsyncAnthropic:
-    global _client
-    if _client is None:
-        _client = anthropic.AsyncAnthropic()
-    return _client
+_auto_cache = True          # top-level cache_control; switched off if a provider rejects it
 
 
 class CallSession:
@@ -125,10 +119,12 @@ class CallSession:
             yield ev
 
     def _params(self) -> dict:
-        return dict(model=config.CLAUDE_MODEL, max_tokens=config.CLAUDE_MAX_TOKENS,
-                    system=system_blocks(self.engine), tools=TOOLS, messages=self.messages,
-                    output_config={"effort": config.CLAUDE_EFFORT},
-                    cache_control={"type": "ephemeral"})
+        p = dict(model=config.model_id(config.CLAUDE_MODEL), max_tokens=config.CLAUDE_MAX_TOKENS,
+                 system=system_blocks(self.engine), tools=TOOLS, messages=self.messages,
+                 output_config={"effort": config.CLAUDE_EFFORT})
+        if _auto_cache:
+            p["cache_control"] = {"type": "ephemeral"}
+        return p
 
     def _stream(self):
         params = self._params()
@@ -138,11 +134,13 @@ class CallSession:
         return client().messages.stream(**params)
 
     async def _run(self) -> AsyncIterator[dict]:
+        global _auto_cache
         spoken: list[str] = []
         t0 = time.perf_counter()
         first_token = None
         for _ in range(MAX_TOOL_ROUNDS):
             try:
+                ledger.check("agent turn")
                 final, deltas = None, []
                 async with self._stream() as stream:
                     async for event in stream:
@@ -152,16 +150,26 @@ class CallSession:
                             deltas.append(event.text)
                             yield {"type": "agent_delta", "text": event.text}
                     final = await stream.get_final_message()
+                ledger.record(config.CLAUDE_MODEL, final.usage, "agent")
+            except BudgetExceeded as e:
+                yield {"type": "error", "message": str(e)}
+                return
             except anthropic.BadRequestError as e:
                 if self.use_fallbacks and "fallback" in str(e).lower():
                     log.warning("fallbacks rejected, retrying without: %s", e)
                     self.use_fallbacks = False
                     continue
+                if _auto_cache and "cache_control" in str(e).lower():
+                    log.warning("top-level cache_control rejected, using system breakpoint only: %s", e)
+                    _auto_cache = False
+                    continue
                 yield {"type": "error", "message": f"Claude API error: {e.message}"}
                 return
-            except anthropic.AuthenticationError:
-                yield {"type": "error", "message": "Claude credentials missing/invalid. Set ANTHROPIC_API_KEY "
-                                                   "in .env or run `ant auth login`."}
+            except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as e:
+                hint = ("Check AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_REGION in .env and that Claude "
+                        "model access is enabled in the Bedrock console." if config.CLAUDE_PROVIDER == "bedrock"
+                        else "Set ANTHROPIC_API_KEY in .env or run `ant auth login`.")
+                yield {"type": "error", "message": f"Claude credentials rejected ({e.status_code}). {hint}"}
                 return
             except anthropic.APIConnectionError as e:
                 yield {"type": "error", "message": f"Network error talking to Claude: {e}"}

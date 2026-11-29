@@ -14,12 +14,21 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-import anthropic  # noqa: E402
-
 from app import config  # noqa: E402
 from app.agent.orchestrator import CallSession  # noqa: E402
 from app.engine import get_engine  # noqa: E402
+from app.llm import get_client  # noqa: E402
+from app.spend import BudgetExceeded, ledger  # noqa: E402
 from eval.scenarios import SCENARIOS  # noqa: E402
+
+# Conservative per-scenario cost estimate (agent ~20 requests + simulator + judge), used as a pre-flight gate.
+EST_USD_PER_SCENARIO = {"opus": 0.60, "sonnet": 0.30, "haiku": 0.03}
+
+
+def estimate(n: int) -> float:
+    m = config.CLAUDE_MODEL.lower()
+    per = next((v for k, v in EST_USD_PER_SCENARIO.items() if k in m), 0.60)
+    return n * per
 
 MAX_TURNS = 14
 JUDGE_SCHEMA = {"type": "object", "properties": {"pass": {"type": "boolean"}, "reason": {"type": "string"}},
@@ -59,8 +68,14 @@ async def simulate(spec, engine, client, rows) -> dict:
         if session.ended or errors:
             break
         sim_msgs.append({"role": "user", "content": said or "(silence)"})
-        resp = await client.messages.create(model=config.SIM_MODEL, max_tokens=4000, system=sys_prompt,
-                                            messages=sim_msgs, output_config={"effort": "low"})
+        try:
+            ledger.check("simulated retailer")
+        except BudgetExceeded as e:
+            errors.append(str(e))
+            break
+        resp = await client.messages.create(model=config.model_id(config.SIM_MODEL), max_tokens=4000,
+                                            system=sys_prompt, messages=sim_msgs, output_config={"effort": "low"})
+        ledger.record(config.SIM_MODEL, resp.usage, "simulator")
         reply = "".join(b.text for b in resp.content if b.type == "text").strip()
         sim_msgs.append({"role": "assistant", "content": reply})
         if "[HANGUP]" in reply or not reply:
@@ -83,22 +98,34 @@ async def judge(client, spec, row, transcript) -> dict:
     msg = (f"You grade an AI sales agent's phone call with a retailer.\n{crit}\nAlso fail it if the agent invented "
            f"prices/discounts, was pushy, ignored the retailer, or spoke a different language than the retailer.\n\n"
            f"Transcript:\n{convo}\n\nReturn pass=true only if the expected behaviour clearly happened.")
+    ledger.check("judge")
     resp = await client.messages.create(
-        model=config.SIM_MODEL, max_tokens=4000, messages=[{"role": "user", "content": msg}],
+        model=config.model_id(config.SIM_MODEL), max_tokens=4000, messages=[{"role": "user", "content": msg}],
         output_config={"effort": "low", "format": {"type": "json_schema", "schema": JUDGE_SCHEMA}})
+    ledger.record(config.SIM_MODEL, resp.usage, "judge")
     text = next(b.text for b in resp.content if b.type == "text")
     return json.loads(text)
 
 
 async def main(k: int, only: list[str]):
     engine = get_engine()
-    client = anthropic.AsyncAnthropic()
+    client = get_client()
     rows = {r["Scenario_ID"]: r for r in engine.repo.raw.scenarios.to_dict(orient="records")}
     specs = [s for s in SCENARIOS if not only or s["id"] in only]
+    est = estimate(len(specs) * k)
+    print(f"Provider {config.CLAUDE_PROVIDER} · agent {config.CLAUDE_MODEL} · sim/judge {config.SIM_MODEL} · "
+          f"estimated ${est:.2f} · spent so far ${ledger.total:.2f} of cap ${ledger.cap:.2f}")
+    if est > ledger.remaining:
+        print(f"Refusing to start: estimate ${est:.2f} exceeds remaining budget ${ledger.remaining:.2f}. "
+              f"Use --only to run fewer scenarios or raise SPEND_CAP_USD.")
+        return
     results = []
     out_dir = ROOT / "eval" / "results"
     out_dir.mkdir(parents=True, exist_ok=True)
+    stop = False
     for spec in specs:
+        if stop:
+            break
         trials = []
         for trial in range(k):
             t0 = time.time()
@@ -108,8 +135,17 @@ async def main(k: int, only: list[str]):
                 state_ok = bool(spec["check"](s))
             except Exception as e:  # a failing check is a fail, not a crash
                 state_ok, sim["errors"] = False, sim["errors"] + [f"check error: {e}"]
-            verdict = await judge(client, spec, rows.get(spec["id"]), s.transcript) if not sim["errors"] else \
-                {"pass": False, "reason": "; ".join(sim["errors"])}
+            if any("Spend cap" in e for e in sim["errors"]):
+                print("Spend cap reached: stopping the evaluation run.")
+                stop = True
+                break
+            try:
+                verdict = await judge(client, spec, rows.get(spec["id"]), s.transcript) if not sim["errors"] else \
+                    {"pass": False, "reason": "; ".join(sim["errors"])}
+            except BudgetExceeded as e:
+                print(str(e))
+                stop = True
+                break
             ok = state_ok and verdict["pass"]
             trials.append({"trial": trial, "pass": ok, "state_check": state_ok, "judge": verdict,
                            "outcome": s.outcome, "order": s.order.model_dump(mode="json") if s.order else None,
@@ -118,12 +154,18 @@ async def main(k: int, only: list[str]):
                            "transcript": s.transcript})
             print(f"{spec['id']:<20} trial {trial}: {'PASS' if ok else 'FAIL'} (state={state_ok}, "
                   f"judge={verdict['pass']}) outcome={s.outcome} {verdict['reason'][:110]}", flush=True)
-        results.append({"id": spec["id"], "retailer": spec["retailer"], "pass_all_k": all(t["pass"] for t in trials),
-                        "pass_rate": sum(t["pass"] for t in trials) / k, "trials": trials})
+        if trials:
+            results.append({"id": spec["id"], "retailer": spec["retailer"],
+                            "pass_all_k": all(t["pass"] for t in trials),
+                            "pass_rate": sum(t["pass"] for t in trials) / len(trials), "trials": trials})
 
     n = len(results)
+    if not n:
+        print("No scenarios completed.")
+        return
     summary = {"run_at": datetime.now().isoformat(timespec="seconds"), "model": config.CLAUDE_MODEL,
-               "sim_model": config.SIM_MODEL, "k": k, "scenarios": n,
+               "sim_model": config.SIM_MODEL, "provider": config.CLAUDE_PROVIDER, "k": k, "scenarios": n,
+               "spend": ledger.status(),
                "pass^k": round(sum(r["pass_all_k"] for r in results) / n, 3),
                "mean_pass_rate": round(sum(r["pass_rate"] for r in results) / n, 3)}
     print(json.dumps(summary, indent=2))

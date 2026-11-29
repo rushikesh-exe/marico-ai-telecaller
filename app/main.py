@@ -10,6 +10,7 @@ from app import config
 from app.agent.orchestrator import CallSession
 from app.engine import get_engine
 from app.integration.schemas import OrderRecord
+from app.spend import ledger
 
 logging.basicConfig(level=logging.INFO)
 app = FastAPI(title="Marico Saathi: AI Telecalling Agent")
@@ -29,8 +30,8 @@ def index():
 @app.get("/api/health")
 def health():
     e = get_engine()
-    return {"model": config.CLAUDE_MODEL, "effort": config.CLAUDE_EFFORT, "as_of": str(e.repo.as_of.date()),
-            "credentials": bool(os.getenv("ANTHROPIC_API_KEY")) or "profile/unknown",
+    return {"model": config.CLAUDE_MODEL, "effort": config.CLAUDE_EFFORT, "provider": config.CLAUDE_PROVIDER,
+            "as_of": str(e.repo.as_of.date()), "spend": ledger.status(),
             "retailers": len(e.repo.retailers), "skus": len(e.repo.products)}
 
 
@@ -72,8 +73,18 @@ def oms_list():
     return get_engine().oms.list_orders()
 
 
+ALLOWED_ORIGINS = {o.strip() for o in os.getenv(
+    "ALLOWED_ORIGINS", "http://127.0.0.1:8000,http://localhost:8000").split(",") if o.strip()}
+
+
 @app.websocket("/ws/call/{rid}")
 async def call(ws: WebSocket, rid: str):
+    # Browsers don't apply CORS to WebSockets: without this check any website open in the same
+    # browser could drive calls against this server and spend the operator's API credits.
+    origin = ws.headers.get("origin")
+    if origin is not None and origin not in ALLOWED_ORIGINS:
+        await ws.close(code=1008)
+        return
     await ws.accept()
     e = get_engine()
     try:
